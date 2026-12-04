@@ -11,6 +11,8 @@ import com.example.data.local.CachedEmailEntity
 import com.example.data.local.PlusAliasEntity
 import com.example.data.repository.AliasStyle
 import com.example.data.repository.PlusMailRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,12 +23,21 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+enum class InboxFilterMode(val label: String) {
+    PLUS_ONLY("Plus Mails"),
+    OTP_ONLY("Has OTP"),
+    UNREAD("Unread"),
+    ALL_INBOX("All Inbox")
+}
 
 data class AliasWithCount(
     val alias: PlusAliasEntity,
     val messageCount: Int,
-    val unreadCount: Int
+    val unreadCount: Int,
+    val latestOtp: String?
 )
 
 data class GeneratorUiState(
@@ -37,15 +48,22 @@ data class GeneratorUiState(
     val searchQuery: String = "",
     val latestGeneratedEmail: String? = null,
     val aliases: List<AliasWithCount> = emptyList(),
+    val totalAliasCount: Int = 0,
+    val totalPlusEmails: Int = 0,
+    val totalOtpsDetected: Int = 0,
     val isAccountConfigured: Boolean = false
 )
 
 data class InboxUiState(
     val emails: List<CachedEmailEntity> = emptyList(),
     val activeAliasFilter: String? = null,
-    val onlyPlusMails: Boolean = true,
+    val filterMode: InboxFilterMode = InboxFilterMode.PLUS_ONLY,
+    val searchQuery: String = "",
     val isSyncing: Boolean = false,
+    val isLiveWatchActive: Boolean = false,
+    val liveWatchCountdown: Int = 0,
     val lastSyncTimestamp: Long = 0L,
+    val unreadBadgeCount: Int = 0,
     val isAccountConfigured: Boolean = false
 )
 
@@ -54,6 +72,9 @@ data class SettingsUiState(
     val appPassword: String = "",
     val imapHost: String = "imap.gmail.com",
     val imapPort: String = "993",
+    val includeSpamFolder: Boolean = true,
+    val autoSyncSeconds: Int = 15,
+    val isConfigured: Boolean = false,
     val isTestingConnection: Boolean = false,
     val connectionResult: ImapConnectionResult? = null
 )
@@ -70,7 +91,9 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
     private val generatorDraft = MutableStateFlow(GeneratorDraft())
     private val inboxControls = MutableStateFlow(InboxControls())
     private val settingsDraft = MutableStateFlow<SettingsDraft?>(null)
-    private val connectionTestState = MutableStateFlow<ConnectionTestState>(ConnectionTestState())
+    private val connectionTestState = MutableStateFlow(ConnectionTestState())
+
+    private var liveWatchJob: Job? = null
 
     val accountConfig: StateFlow<AccountConfig> = repository.accountConfigFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AccountConfig())
@@ -87,7 +110,8 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
             AliasWithCount(
                 alias = alias,
                 messageCount = matched.size,
-                unreadCount = matched.count { !it.isRead }
+                unreadCount = matched.count { !it.isRead },
+                latestOtp = matched.firstNotNullOfOrNull { it.detectedOtp }
             )
         }
         val query = draft.searchQuery.trim()
@@ -100,6 +124,12 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
                     it.alias.tag.contains(query, ignoreCase = true)
             }
         }
+        val plusEmailsCount = emails.count {
+            PlusMailRepository.isPlusMailAddress(it.deliveredTo) ||
+                PlusMailRepository.isPlusMailAddress(it.toAddress)
+        }
+        val otpCount = emails.count { !it.detectedOtp.isNullOrBlank() }
+
         GeneratorUiState(
             baseEmailInput = effectiveBase,
             selectedStyle = draft.selectedStyle,
@@ -108,6 +138,9 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
             searchQuery = draft.searchQuery,
             latestGeneratedEmail = draft.latestGeneratedEmail,
             aliases = filtered,
+            totalAliasCount = aliases.size,
+            totalPlusEmails = plusEmailsCount,
+            totalOtpsDetected = otpCount,
             isAccountConfigured = config.isConfigured
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), GeneratorUiState())
@@ -117,22 +150,52 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
         repository.accountConfigFlow,
         inboxControls
     ) { emails, config, controls ->
-        val filtered = when {
+        val baseFiltered = when {
             controls.aliasFilter != null -> emails.filter {
                 PlusMailRepository.matchesAlias(it, controls.aliasFilter)
             }
-            config.onlyShowPlusMails -> emails.filter {
+            controls.filterMode == InboxFilterMode.PLUS_ONLY -> emails.filter {
                 PlusMailRepository.isPlusMailAddress(it.deliveredTo) ||
                     PlusMailRepository.isPlusMailAddress(it.toAddress)
             }
+            controls.filterMode == InboxFilterMode.OTP_ONLY -> emails.filter {
+                !it.detectedOtp.isNullOrBlank()
+            }
+            controls.filterMode == InboxFilterMode.UNREAD -> emails.filter { !it.isRead }
             else -> emails
         }
+
+        val query = controls.searchQuery.trim()
+        val searched = if (query.isBlank()) {
+            baseFiltered
+        } else {
+            baseFiltered.filter { email ->
+                email.subject.contains(query, ignoreCase = true) ||
+                    email.fromName.contains(query, ignoreCase = true) ||
+                    email.fromAddress.contains(query, ignoreCase = true) ||
+                    email.deliveredTo.contains(query, ignoreCase = true) ||
+                    email.toAddress.contains(query, ignoreCase = true) ||
+                    (email.detectedOtp?.contains(query, ignoreCase = true) == true)
+            }
+        }
+
+        val unreadPlusCount = emails.count { email ->
+            !email.isRead && (
+                PlusMailRepository.isPlusMailAddress(email.deliveredTo) ||
+                    PlusMailRepository.isPlusMailAddress(email.toAddress)
+                )
+        }
+
         InboxUiState(
-            emails = filtered,
+            emails = searched,
             activeAliasFilter = controls.aliasFilter,
-            onlyPlusMails = config.onlyShowPlusMails,
+            filterMode = controls.filterMode,
+            searchQuery = controls.searchQuery,
             isSyncing = controls.isSyncing,
+            isLiveWatchActive = controls.isLiveWatchActive,
+            liveWatchCountdown = controls.liveWatchCountdown,
             lastSyncTimestamp = config.lastSyncTimestamp,
+            unreadBadgeCount = unreadPlusCount,
             isAccountConfigured = config.isConfigured
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), InboxUiState())
@@ -146,13 +209,18 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
             baseEmail = config.baseEmail,
             appPassword = config.appPassword,
             imapHost = config.imapHost,
-            imapPort = config.imapPort.toString()
+            imapPort = config.imapPort.toString(),
+            includeSpamFolder = config.includeSpamFolder,
+            autoSyncSeconds = config.autoSyncSeconds
         )
         SettingsUiState(
             baseEmail = current.baseEmail,
             appPassword = current.appPassword,
             imapHost = current.imapHost,
             imapPort = current.imapPort,
+            includeSpamFolder = current.includeSpamFolder,
+            autoSyncSeconds = current.autoSyncSeconds,
+            isConfigured = config.isConfigured,
             isTestingConnection = test.isTesting,
             connectionResult = test.result
         )
@@ -210,8 +278,9 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun generateBatchFive(onBatchCreated: (List<String>) -> Unit = {}) {
-        val base = generatorUiState.value.baseEmailInput.trim()
+    fun generateBatch(count: Int = 5, onBatchCreated: (List<String>) -> Unit = {}) {
+        val state = generatorUiState.value
+        val base = state.baseEmailInput.trim()
         if (!base.contains("@")) {
             _snackbarMessages.tryEmit("Enter a valid base email address first")
             return
@@ -221,7 +290,12 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
             if (accountConfig.value.baseEmail.isBlank()) {
                 repository.updateBaseEmailOnly(base)
             }
-            val created = repository.generateBatchAliases(baseEmail = base, count = 5, prefixNote = note)
+            val created = repository.generateBatchAliases(
+                baseEmail = base,
+                style = state.selectedStyle,
+                count = count,
+                prefixNote = note
+            )
             if (created.isNotEmpty()) {
                 generatorDraft.update {
                     it.copy(
@@ -230,7 +304,7 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
                     )
                 }
                 onBatchCreated(created.map { it.emailAddress })
-                _snackbarMessages.tryEmit("Created 5 Plus Mail aliases and copied list")
+                _snackbarMessages.tryEmit("Created $count Plus Mail aliases and copied list")
             }
         }
     }
@@ -238,6 +312,13 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
     fun toggleAliasPinned(id: Long, currentlyPinned: Boolean) {
         viewModelScope.launch {
             repository.toggleAliasPinned(id, currentlyPinned)
+        }
+    }
+
+    fun updateAliasNote(id: Long, note: String) {
+        viewModelScope.launch {
+            repository.updateAliasNote(id, note)
+            _snackbarMessages.tryEmit("Alias note updated")
         }
     }
 
@@ -252,29 +333,76 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
         inboxControls.update { it.copy(aliasFilter = aliasEmail) }
     }
 
-    fun setOnlyShowPlusMails(onlyPlus: Boolean) {
+    fun setInboxFilterMode(mode: InboxFilterMode) {
+        inboxControls.update { it.copy(filterMode = mode) }
         viewModelScope.launch {
-            repository.setOnlyShowPlusMails(onlyPlus)
+            repository.setOnlyShowPlusMails(mode == InboxFilterMode.PLUS_ONLY)
         }
     }
 
-    fun syncInbox() {
+    fun onInboxSearchChanged(query: String) {
+        inboxControls.update { it.copy(searchQuery = query) }
+    }
+
+    fun syncInbox(silent: Boolean = false) {
         if (inboxControls.value.isSyncing) return
         viewModelScope.launch {
             inboxControls.update { it.copy(isSyncing = true) }
             val result = repository.syncInbox()
             inboxControls.update { it.copy(isSyncing = false) }
             if (result.success) {
-                val msg = if (result.newMessagesCount > 0) {
-                    "Synced ${result.newMessagesCount} new message(s)"
-                } else {
-                    "Inbox is up to date"
+                if (result.newMessagesCount > 0 || !silent) {
+                    val msg = if (result.newMessagesCount > 0) {
+                        "Synced ${result.newMessagesCount} new message(s)"
+                    } else {
+                        "Inbox is up to date"
+                    }
+                    _snackbarMessages.tryEmit(msg)
                 }
-                _snackbarMessages.tryEmit(msg)
             } else {
                 _snackbarMessages.tryEmit(result.errorMessage ?: "Sync failed")
+                if (inboxControls.value.isLiveWatchActive) {
+                    stopLiveWatch()
+                }
             }
         }
+    }
+
+    fun toggleLiveWatch() {
+        if (inboxControls.value.isLiveWatchActive) {
+            stopLiveWatch()
+        } else {
+            startLiveWatch()
+        }
+    }
+
+    private fun startLiveWatch() {
+        if (!accountConfig.value.isConfigured) {
+            _snackbarMessages.tryEmit("Connect Gmail IMAP in Setup first")
+            return
+        }
+        liveWatchJob?.cancel()
+        val interval = accountConfig.value.autoSyncSeconds.coerceAtLeast(10)
+        inboxControls.update { it.copy(isLiveWatchActive = true, liveWatchCountdown = interval) }
+        liveWatchJob = viewModelScope.launch {
+            syncInbox(silent = true)
+            while (isActive && inboxControls.value.isLiveWatchActive) {
+                for (sec in interval downTo 1) {
+                    if (!isActive || !inboxControls.value.isLiveWatchActive) return@launch
+                    inboxControls.update { it.copy(liveWatchCountdown = sec) }
+                    delay(1000L)
+                }
+                if (isActive && inboxControls.value.isLiveWatchActive) {
+                    syncInbox(silent = true)
+                }
+            }
+        }
+    }
+
+    private fun stopLiveWatch() {
+        liveWatchJob?.cancel()
+        liveWatchJob = null
+        inboxControls.update { it.copy(isLiveWatchActive = false, liveWatchCountdown = 0) }
     }
 
     fun markEmailRead(uid: Long) {
@@ -283,18 +411,36 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun markAllEmailsRead() {
+        viewModelScope.launch {
+            repository.markAllEmailsRead()
+            _snackbarMessages.tryEmit("All messages marked as read")
+        }
+    }
+
+    fun deleteEmail(uid: Long) {
+        viewModelScope.launch {
+            repository.deleteEmailByUid(uid)
+            _snackbarMessages.tryEmit("Removed from local inbox")
+        }
+    }
+
     fun onSettingsFieldChanged(
         baseEmail: String? = null,
         appPassword: String? = null,
         imapHost: String? = null,
-        imapPort: String? = null
+        imapPort: String? = null,
+        includeSpamFolder: Boolean? = null,
+        autoSyncSeconds: Int? = null
     ) {
         val current = settingsUiState.value
         settingsDraft.value = SettingsDraft(
             baseEmail = baseEmail ?: current.baseEmail,
             appPassword = appPassword ?: current.appPassword,
             imapHost = imapHost ?: current.imapHost,
-            imapPort = imapPort ?: current.imapPort
+            imapPort = imapPort ?: current.imapPort,
+            includeSpamFolder = includeSpamFolder ?: current.includeSpamFolder,
+            autoSyncSeconds = autoSyncSeconds ?: current.autoSyncSeconds
         )
         connectionTestState.update { it.copy(result = null) }
     }
@@ -307,7 +453,9 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
                 baseEmail = current.baseEmail,
                 appPassword = current.appPassword,
                 imapHost = current.imapHost,
-                imapPort = portInt
+                imapPort = portInt,
+                includeSpamFolder = current.includeSpamFolder,
+                autoSyncSeconds = current.autoSyncSeconds
             )
             generatorDraft.update { it.copy(baseEmailOverride = null) }
             _snackbarMessages.tryEmit("Account saved on device")
@@ -331,7 +479,9 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
                     baseEmail = current.baseEmail,
                     appPassword = current.appPassword,
                     imapHost = current.imapHost,
-                    imapPort = portInt
+                    imapPort = portInt,
+                    includeSpamFolder = current.includeSpamFolder,
+                    autoSyncSeconds = current.autoSyncSeconds
                 )
             }
         }
@@ -348,6 +498,11 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
         _snackbarMessages.tryEmit("Copied $label")
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        liveWatchJob?.cancel()
+    }
+
     private data class GeneratorDraft(
         val baseEmailOverride: String? = null,
         val selectedStyle: AliasStyle = AliasStyle.RANDOM,
@@ -359,14 +514,20 @@ class PlusMailViewModel(application: Application) : AndroidViewModel(application
 
     private data class InboxControls(
         val aliasFilter: String? = null,
-        val isSyncing: Boolean = false
+        val filterMode: InboxFilterMode = InboxFilterMode.PLUS_ONLY,
+        val searchQuery: String = "",
+        val isSyncing: Boolean = false,
+        val isLiveWatchActive: Boolean = false,
+        val liveWatchCountdown: Int = 0
     )
 
     private data class SettingsDraft(
         val baseEmail: String,
         val appPassword: String,
         val imapHost: String,
-        val imapPort: String
+        val imapPort: String,
+        val includeSpamFolder: Boolean,
+        val autoSyncSeconds: Int
     )
 
     private data class ConnectionTestState(

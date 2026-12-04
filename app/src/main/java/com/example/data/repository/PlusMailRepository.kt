@@ -19,6 +19,7 @@ import kotlin.random.Random
 enum class AliasStyle(val label: String) {
     RANDOM("Random"),
     READABLE("Readable"),
+    DOT_PLUS("Dot+Plus"),
     TIMESTAMP("Timed"),
     CUSTOM("Custom")
 }
@@ -45,9 +46,18 @@ class PlusMailRepository(
         baseEmail: String,
         appPassword: String,
         imapHost: String,
-        imapPort: Int
+        imapPort: Int,
+        includeSpamFolder: Boolean,
+        autoSyncSeconds: Int
     ) {
-        preferences.saveAccount(baseEmail, appPassword, imapHost, imapPort)
+        preferences.saveAccount(
+            baseEmail = baseEmail,
+            appPassword = appPassword,
+            imapHost = imapHost,
+            imapPort = imapPort,
+            includeSpamFolder = includeSpamFolder,
+            autoSyncSeconds = autoSyncSeconds
+        )
     }
 
     suspend fun updateBaseEmailOnly(baseEmail: String) {
@@ -56,6 +66,14 @@ class PlusMailRepository(
 
     suspend fun setOnlyShowPlusMails(onlyPlus: Boolean) {
         preferences.setOnlyShowPlusMails(onlyPlus)
+    }
+
+    suspend fun setIncludeSpamFolder(includeSpam: Boolean) {
+        preferences.setIncludeSpamFolder(includeSpam)
+    }
+
+    suspend fun setAutoSyncSeconds(seconds: Int) {
+        preferences.setAutoSyncSeconds(seconds)
     }
 
     suspend fun testConnection(
@@ -84,7 +102,9 @@ class PlusMailRepository(
                 email = config.baseEmail,
                 appPassword = config.appPassword,
                 existingUids = existingUids,
-                limit = 45
+                includeSpamFolder = config.includeSpamFolder,
+                inboxLimit = 50,
+                spamLimit = 20
             )
 
             if (fetched.isNotEmpty()) {
@@ -126,13 +146,20 @@ class PlusMailRepository(
     ): PlusAliasEntity? {
         val cleaned = baseEmail.trim().lowercase(Locale.ROOT)
         if (!cleaned.contains("@")) return null
-        val localPart = cleaned.substringBefore("@").substringBefore("+")
+        val rawLocal = cleaned.substringBefore("@").substringBefore("+")
         val domainPart = cleaned.substringAfter("@")
-        if (localPart.isBlank() || domainPart.isBlank()) return null
+        if (rawLocal.isBlank() || domainPart.isBlank()) return null
+
+        val localPart = if (style == AliasStyle.DOT_PLUS && isGmailDomain(domainPart)) {
+            randomDotVariant(rawLocal)
+        } else {
+            rawLocal
+        }
 
         val tag = when (style) {
             AliasStyle.RANDOM -> randomCode(6)
             AliasStyle.READABLE -> "${READABLE_WORDS.random()}${Random.nextInt(10, 99)}"
+            AliasStyle.DOT_PLUS -> "${READABLE_WORDS.random()}${randomCode(3)}"
             AliasStyle.TIMESTAMP -> {
                 val stamp = SimpleDateFormat("MMdd_HHmm", Locale.US).format(Date())
                 "${stamp}_${randomCode(2)}"
@@ -154,19 +181,29 @@ class PlusMailRepository(
 
     suspend fun generateBatchAliases(
         baseEmail: String,
+        style: AliasStyle = AliasStyle.RANDOM,
         count: Int = 5,
         prefixNote: String = ""
     ): List<PlusAliasEntity> {
         val cleaned = baseEmail.trim().lowercase(Locale.ROOT)
         if (!cleaned.contains("@")) return emptyList()
-        val localPart = cleaned.substringBefore("@").substringBefore("+")
+        val rawLocal = cleaned.substringBefore("@").substringBefore("+")
         val domainPart = cleaned.substringAfter("@")
-        if (localPart.isBlank() || domainPart.isBlank()) return emptyList()
+        if (rawLocal.isBlank() || domainPart.isBlank()) return emptyList()
 
         val list = (1..count).map { idx ->
-            val tag = "${randomCode(5)}$idx"
+            val local = if (style == AliasStyle.DOT_PLUS && isGmailDomain(domainPart)) {
+                randomDotVariant(rawLocal)
+            } else {
+                rawLocal
+            }
+            val tag = when (style) {
+                AliasStyle.READABLE -> "${READABLE_WORDS.random()}${Random.nextInt(10, 99)}$idx"
+                AliasStyle.DOT_PLUS -> "${READABLE_WORDS.random()}${randomCode(3)}"
+                else -> "${randomCode(5)}$idx"
+            }
             PlusAliasEntity(
-                emailAddress = "$localPart+$tag@$domainPart",
+                emailAddress = "$local+$tag@$domainPart",
                 tag = tag,
                 note = prefixNote.trim()
             )
@@ -189,6 +226,14 @@ class PlusMailRepository(
 
     suspend fun markEmailRead(uid: Long) {
         dao.markEmailRead(uid)
+    }
+
+    suspend fun markAllEmailsRead() {
+        dao.markAllRead()
+    }
+
+    suspend fun deleteEmailByUid(uid: Long) {
+        dao.deleteEmailByUid(uid)
     }
 
     suspend fun clearCachedEmails() {
@@ -218,10 +263,35 @@ class PlusMailRepository(
             "aero", "flux", "kite", "peak", "halo"
         )
 
+        fun isGmailDomain(domain: String): Boolean {
+            val d = domain.lowercase(Locale.ROOT)
+            return d == "gmail.com" || d == "googlemail.com"
+        }
+
+        fun randomDotVariant(rawLocal: String): String {
+            val stripped = rawLocal.replace(".", "")
+            if (stripped.length <= 2) return stripped
+            val sb = StringBuilder()
+            var dotsInserted = 0
+            for (i in stripped.indices) {
+                sb.append(stripped[i])
+                if (i < stripped.length - 1 && dotsInserted < 3 && Random.nextBoolean()) {
+                    sb.append('.')
+                    dotsInserted++
+                }
+            }
+            if (dotsInserted == 0) {
+                sb.insert(1, '.')
+            }
+            return sb.toString()
+        }
+
         fun isPlusMailAddress(email: String): Boolean {
             val local = email.substringBefore("@")
             return local.contains("+")
         }
+
+        fun isFromSpamFolder(uid: Long): Boolean = uid < 0L
 
         fun matchesAlias(email: CachedEmailEntity, aliasEmail: String): Boolean {
             val target = normalizeGmailLike(aliasEmail)

@@ -27,7 +27,7 @@ interface PlusMailDao {
     @Query("DELETE FROM plus_aliases WHERE id = :id")
     suspend fun deleteAliasById(id: Long)
 
-    @Query("SELECT * FROM cached_emails ORDER BY receivedTimestamp DESC, uid DESC")
+    @Query("SELECT * FROM cached_emails ORDER BY receivedTimestamp DESC, ABS(uid) DESC")
     fun observeEmails(): Flow<List<CachedEmailEntity>>
 
     @Query("SELECT * FROM cached_emails WHERE uid = :uid LIMIT 1")
@@ -38,6 +38,12 @@ interface PlusMailDao {
 
     @Query("UPDATE cached_emails SET isRead = 1 WHERE uid = :uid")
     suspend fun markEmailRead(uid: Long)
+
+    @Query("UPDATE cached_emails SET isRead = 1 WHERE isRead = 0")
+    suspend fun markAllRead()
+
+    @Query("DELETE FROM cached_emails WHERE uid = :uid")
+    suspend fun deleteEmailByUid(uid: Long)
 
     @Query("SELECT uid FROM cached_emails")
     suspend fun getCachedUids(): List<Long>

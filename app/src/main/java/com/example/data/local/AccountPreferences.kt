@@ -20,6 +20,8 @@ data class AccountConfig(
     val imapHost: String = "imap.gmail.com",
     val imapPort: Int = 993,
     val onlyShowPlusMails: Boolean = true,
+    val includeSpamFolder: Boolean = true,
+    val autoSyncSeconds: Int = 15,
     val lastSyncTimestamp: Long = 0L
 ) {
     val isConfigured: Boolean
@@ -34,6 +36,8 @@ class AccountPreferences(private val context: Context) {
         val IMAP_HOST = stringPreferencesKey("imap_host")
         val IMAP_PORT = intPreferencesKey("imap_port")
         val ONLY_PLUS_MAILS = booleanPreferencesKey("only_plus_mails")
+        val INCLUDE_SPAM = booleanPreferencesKey("include_spam_folder")
+        val AUTO_SYNC_SECONDS = intPreferencesKey("auto_sync_seconds")
         val LAST_SYNC = longPreferencesKey("last_sync_timestamp")
     }
 
@@ -44,6 +48,8 @@ class AccountPreferences(private val context: Context) {
             imapHost = prefs[Keys.IMAP_HOST]?.ifBlank { "imap.gmail.com" } ?: "imap.gmail.com",
             imapPort = prefs[Keys.IMAP_PORT] ?: 993,
             onlyShowPlusMails = prefs[Keys.ONLY_PLUS_MAILS] ?: true,
+            includeSpamFolder = prefs[Keys.INCLUDE_SPAM] ?: true,
+            autoSyncSeconds = prefs[Keys.AUTO_SYNC_SECONDS] ?: 15,
             lastSyncTimestamp = prefs[Keys.LAST_SYNC] ?: 0L
         )
     }
@@ -52,13 +58,17 @@ class AccountPreferences(private val context: Context) {
         baseEmail: String,
         appPassword: String,
         imapHost: String,
-        imapPort: Int
+        imapPort: Int,
+        includeSpamFolder: Boolean,
+        autoSyncSeconds: Int
     ) {
         context.accountDataStore.edit { prefs ->
             prefs[Keys.BASE_EMAIL] = baseEmail.trim()
             prefs[Keys.APP_PASSWORD] = appPassword.trim()
             prefs[Keys.IMAP_HOST] = imapHost.trim().ifBlank { "imap.gmail.com" }
             prefs[Keys.IMAP_PORT] = imapPort.coerceIn(1, 65535)
+            prefs[Keys.INCLUDE_SPAM] = includeSpamFolder
+            prefs[Keys.AUTO_SYNC_SECONDS] = autoSyncSeconds
         }
     }
 
@@ -71,6 +81,18 @@ class AccountPreferences(private val context: Context) {
     suspend fun setOnlyShowPlusMails(onlyPlus: Boolean) {
         context.accountDataStore.edit { prefs ->
             prefs[Keys.ONLY_PLUS_MAILS] = onlyPlus
+        }
+    }
+
+    suspend fun setIncludeSpamFolder(includeSpam: Boolean) {
+        context.accountDataStore.edit { prefs ->
+            prefs[Keys.INCLUDE_SPAM] = includeSpam
+        }
+    }
+
+    suspend fun setAutoSyncSeconds(seconds: Int) {
+        context.accountDataStore.edit { prefs ->
+            prefs[Keys.AUTO_SYNC_SECONDS] = seconds
         }
     }
 

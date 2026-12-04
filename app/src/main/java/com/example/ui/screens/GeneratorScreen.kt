@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,12 +29,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MailOutline
 import androidx.compose.material.icons.filled.Search
-import com.example.ui.AppIcons
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
@@ -44,10 +49,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.repository.AliasStyle
 import com.example.ui.AliasWithCount
+import com.example.ui.AppIcons
 import com.example.ui.GeneratorUiState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,14 +81,58 @@ fun GeneratorScreen(
     onNoteChanged: (String) -> Unit,
     onSearchChanged: (String) -> Unit,
     onGenerateClick: () -> Unit,
-    onBatchGenerateClick: () -> Unit,
+    onBatchGenerateClick: (Int) -> Unit,
     onCopyEmail: (String) -> Unit,
+    onCopyOtp: (String) -> Unit,
     onOpenAliasInbox: (String) -> Unit,
     onTogglePin: (Long, Boolean) -> Unit,
+    onEditAliasNote: (Long, String) -> Unit,
     onDeleteAlias: (Long) -> Unit,
     onOpenSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var editingAlias by remember { mutableStateOf<AliasWithCount?>(null) }
+    var editingNoteDraft by remember { mutableStateOf("") }
+
+    editingAlias?.let { target ->
+        AlertDialog(
+            onDismissRequest = { editingAlias = null },
+            title = { Text("Edit Alias Note") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = target.alias.emailAddress,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    OutlinedTextField(
+                        value = editingNoteDraft,
+                        onValueChange = { editingNoteDraft = it },
+                        label = { Text("Site or label") },
+                        placeholder = { Text("e.g. Facebook, Daraz, ChatGPT") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onEditAliasNote(target.alias.id, editingNoteDraft)
+                        editingAlias = null
+                    }
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingAlias = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -86,9 +141,17 @@ fun GeneratorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = 680.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item {
+                StatsTelemetryRow(
+                    totalAliases = state.totalAliasCount,
+                    totalPlusEmails = state.totalPlusEmails,
+                    totalOtps = state.totalOtpsDetected
+                )
+            }
+
             if (!state.isAccountConfigured) {
                 item {
                     SetupBannerCard(onOpenSetup = onOpenSetup)
@@ -104,7 +167,8 @@ fun GeneratorScreen(
                     onNoteChanged = onNoteChanged,
                     onGenerateClick = onGenerateClick,
                     onBatchGenerateClick = onBatchGenerateClick,
-                    onCopyEmail = onCopyEmail
+                    onCopyEmail = onCopyEmail,
+                    onWatchInbox = { email -> onOpenAliasInbox(email) }
                 )
             }
 
@@ -112,12 +176,12 @@ fun GeneratorScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 6.dp),
+                        .padding(top = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Generated Aliases (${state.aliases.size})",
+                        text = "Your Aliases (${state.aliases.size})",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -149,8 +213,13 @@ fun GeneratorScreen(
                     AliasItemCard(
                         item = item,
                         onCopy = { onCopyEmail(item.alias.emailAddress) },
+                        onCopyOtp = onCopyOtp,
                         onOpenInbox = { onOpenAliasInbox(item.alias.emailAddress) },
                         onTogglePin = { onTogglePin(item.alias.id, item.alias.isPinned) },
+                        onEditNote = {
+                            editingAlias = item
+                            editingNoteDraft = item.alias.note
+                        },
                         onDelete = { onDeleteAlias(item.alias.id) }
                     )
                 }
@@ -159,6 +228,75 @@ fun GeneratorScreen(
             item {
                 Spacer(modifier = Modifier.height(16.dp))
             }
+        }
+    }
+}
+
+@Composable
+private fun StatsTelemetryRow(
+    totalAliases: Int,
+    totalPlusEmails: Int,
+    totalOtps: Int
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        StatPillCard(
+            value = totalAliases.toString(),
+            label = "Aliases",
+            containerColor = MaterialTheme.colorScheme.surface,
+            accentColor = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+        StatPillCard(
+            value = totalPlusEmails.toString(),
+            label = "Plus Mails",
+            containerColor = MaterialTheme.colorScheme.surface,
+            accentColor = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.weight(1f)
+        )
+        StatPillCard(
+            value = totalOtps.toString(),
+            label = "OTPs Found",
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+            accentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun StatPillCard(
+    value: String,
+    label: String,
+    containerColor: androidx.compose.ui.graphics.Color,
+    accentColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        tonalElevation = 1.dp,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                color = accentColor,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -185,7 +323,7 @@ private fun SetupBannerCard(onOpenSetup: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Add your Gmail + 16-char App Password in Setup to receive verification mails right here.",
+                    text = "Add your Gmail + 16-char App Password in Setup to sync live verification mails.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
                 )
@@ -209,20 +347,34 @@ private fun GeneratorStudioCard(
     onCustomTagChanged: (String) -> Unit,
     onNoteChanged: (String) -> Unit,
     onGenerateClick: () -> Unit,
-    onBatchGenerateClick: () -> Unit,
-    onCopyEmail: (String) -> Unit
+    onBatchGenerateClick: (Int) -> Unit,
+    onCopyEmail: (String) -> Unit,
+    onWatchInbox: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    var batchMenuExpanded by remember { mutableStateOf(false) }
+
     val gradient = Brush.linearGradient(
         colors = listOf(
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
             MaterialTheme.colorScheme.surface
         )
     )
 
+    val previewAddress = remember(state.baseEmailInput, state.selectedStyle, state.customTagInput) {
+        buildPreviewEmail(state.baseEmailInput, state.selectedStyle, state.customTagInput)
+    }
+
     ElevatedCard(
         shape = RoundedCornerShape(24.dp),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(24.dp)
+            )
     ) {
         Column(
             modifier = Modifier
@@ -231,34 +383,78 @@ private fun GeneratorStudioCard(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = AppIcons.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "PlusMail Studio",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Billions of aliases • One private inbox",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                Column {
-                    Text(
-                        text = "Instant +Mail Generator",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Unlimited aliases routed to your single inbox",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = if (state.isAccountConfigured) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (state.isAccountConfigured) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.tertiary
+                                    }
+                                )
+                        )
+                        Text(
+                            text = if (state.isAccountConfigured) "IMAP Live" else "Offline",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (state.isAccountConfigured) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                 }
             }
 
@@ -285,6 +481,16 @@ private fun GeneratorStudioCard(
                         modifier = Modifier.testTag("style_chip_${style.name.lowercase()}")
                     )
                 }
+            }
+
+            if (previewAddress != null) {
+                Text(
+                    text = "Format preview: $previewAddress",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
             AnimatedVisibility(visible = state.selectedStyle == AliasStyle.CUSTOM) {
@@ -319,26 +525,60 @@ private fun GeneratorStudioCard(
             ) {
                 Button(
                     onClick = onGenerateClick,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(50.dp)
+                        .defaultMinSize(minHeight = 50.dp)
                         .testTag("generate_alias_button"),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_generate_alias))
+                    Text(
+                        text = "Generate & Copy",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
-                FilledTonalButton(
-                    onClick = onBatchGenerateClick,
-                    modifier = Modifier
-                        .height(50.dp)
-                        .testTag("batch_generate_button"),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors()
-                ) {
-                    Text(stringResource(R.string.action_batch_generate))
+                Box {
+                    FilledTonalButton(
+                        onClick = { batchMenuExpanded = true },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 50.dp)
+                            .testTag("batch_generate_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors()
+                    ) {
+                        Text("Batch")
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Icon(
+                            AppIcons.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    DropdownMenu(
+                        expanded = batchMenuExpanded,
+                        onDismissRequest = { batchMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Generate 5 Aliases") },
+                            onClick = {
+                                batchMenuExpanded = false
+                                onBatchGenerateClick(5)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Generate 10 Aliases") },
+                            onClick = {
+                                batchMenuExpanded = false
+                                onBatchGenerateClick(10)
+                            }
+                        )
+                    }
                 }
             }
 
@@ -352,49 +592,90 @@ private fun GeneratorStudioCard(
                             .fillMaxWidth()
                             .clickable { onCopyEmail(generated) }
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        Icons.Default.CheckCircle,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Copied & ready to paste",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "Ready to paste",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold
+                                        text = generated,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = generated,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row {
+                                    IconButton(
+                                        onClick = { onCopyEmail(generated) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("copy_latest_button")
+                                    ) {
+                                        Icon(
+                                            AppIcons.ContentCopy,
+                                            contentDescription = stringResource(R.string.cd_copy_email),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, generated)
+                                            }
+                                            context.startActivity(
+                                                Intent.createChooser(shareIntent, "Share Plus Mail")
+                                            )
+                                        },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            AppIcons.Share,
+                                            contentDescription = "Share email",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
-                            IconButton(
-                                onClick = { onCopyEmail(generated) },
+
+                            FilledTonalButton(
+                                onClick = { onWatchInbox(generated) },
                                 modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("copy_latest_button")
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 42.dp),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(
-                                    AppIcons.ContentCopy,
-                                    contentDescription = stringResource(R.string.cd_copy_email),
-                                    tint = MaterialTheme.colorScheme.primary
+                                    AppIcons.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Open & Watch Inbox for This Alias")
                             }
                         }
                     }
@@ -408,8 +689,10 @@ private fun GeneratorStudioCard(
 private fun AliasItemCard(
     item: AliasWithCount,
     onCopy: () -> Unit,
+    onCopyOtp: (String) -> Unit,
     onOpenInbox: () -> Unit,
     onTogglePin: () -> Unit,
+    onEditNote: () -> Unit,
     onDelete: () -> Unit
 ) {
     val dateLabel = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
@@ -420,7 +703,7 @@ private fun AliasItemCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (item.alias.isPinned) 2.dp else 0.5.dp),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onOpenInbox)
@@ -489,14 +772,48 @@ private fun AliasItemCard(
                 }
             }
 
+            item.latestOtp?.let { otp ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.clickable { onCopyOtp(otp) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            AppIcons.Key,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Latest OTP: $otp",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        Icon(
+                            AppIcons.ContentCopy,
+                            contentDescription = stringResource(R.string.cd_copy_otp),
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(
                         onClick = onCopy,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
@@ -504,12 +821,13 @@ private fun AliasItemCard(
                             contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(stringResource(R.string.action_copy))
                     }
 
                     TextButton(
                         onClick = onOpenInbox,
+                        contentPadding = PaddingValues(horizontal = 8.dp),
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
@@ -517,12 +835,23 @@ private fun AliasItemCard(
                             contentDescription = stringResource(R.string.cd_open_alias_inbox),
                             modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text("Inbox")
                     }
                 }
 
                 Row {
+                    IconButton(
+                        onClick = onEditNote,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Edit,
+                            contentDescription = "Edit alias note",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                     IconButton(
                         onClick = onTogglePin,
                         modifier = Modifier.minimumInteractiveComponentSize()
@@ -538,7 +867,8 @@ private fun AliasItemCard(
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            },
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     IconButton(
@@ -548,7 +878,8 @@ private fun AliasItemCard(
                         Icon(
                             imageVector = AppIcons.DeleteOutline,
                             contentDescription = stringResource(R.string.cd_delete_alias),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -589,4 +920,31 @@ private fun EmptyAliasesCard() {
             )
         }
     }
+}
+
+private fun buildPreviewEmail(
+    baseEmail: String,
+    style: AliasStyle,
+    customTag: String
+): String? {
+    val clean = baseEmail.trim().lowercase(Locale.ROOT)
+    if (!clean.contains("@")) return null
+    val local = clean.substringBefore("@").substringBefore("+")
+    val domain = clean.substringAfter("@")
+    if (local.isBlank() || domain.isBlank()) return null
+
+    val previewLocal = if (style == AliasStyle.DOT_PLUS && local.length > 2) {
+        val stripped = local.replace(".", "")
+        if (stripped.length > 2) "${stripped.substring(0, 2)}.${stripped.substring(2)}" else stripped
+    } else {
+        local
+    }
+    val previewTag = when (style) {
+        AliasStyle.RANDOM -> "k7m4x9"
+        AliasStyle.READABLE -> "mint42"
+        AliasStyle.DOT_PLUS -> "spark9a"
+        AliasStyle.TIMESTAMP -> "1204_2240"
+        AliasStyle.CUSTOM -> customTag.trim().ifBlank { "custom" }
+    }
+    return "$previewLocal+$previewTag@$domain"
 }

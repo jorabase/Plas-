@@ -4,6 +4,7 @@ import com.example.data.imap.MimeParser
 import com.example.data.local.CachedEmailEntity
 import com.example.data.repository.PlusMailRepository
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -62,5 +63,31 @@ class PlusMailParserTest {
 
         assertTrue(PlusMailRepository.isPlusMailAddress(email.deliveredTo))
         assertTrue(PlusMailRepository.matchesAlias(email, "user+daraz@gmail.com"))
+    }
+
+    @Test
+    fun decodesHexEntitiesStripsCommentsAndExtractsHyphenatedOtp() {
+        val html = """
+            <!-- hidden tracking comment -->
+            <div>It&#x2019;s your security&ndash;alert.</div>
+            <p>Here&rsquo;s your verification code: <b>482-910</b>&#8203;</p>
+        """.trimIndent()
+
+        val readable = MimeParser.htmlToReadableText(html)
+        assertFalse(readable.contains("hidden tracking comment"))
+        assertTrue(readable.contains("It’s your security-alert."))
+        assertTrue(readable.contains("Here's your verification code: 482-910"))
+        assertEquals("482910", MimeParser.extractOtp(readable))
+        assertEquals("G-739104", MimeParser.extractOtp("Your Google verification code: G-739104"))
+    }
+
+    @Test
+    fun generatesDotVariantAndDetectsSpamFolderUid() {
+        val variant = PlusMailRepository.randomDotVariant("noboaiotp")
+        assertEquals("noboaiotp", variant.replace(".", ""))
+        assertTrue(variant.contains("."))
+
+        assertTrue(PlusMailRepository.isFromSpamFolder(-15L))
+        assertFalse(PlusMailRepository.isFromSpamFolder(15L))
     }
 }

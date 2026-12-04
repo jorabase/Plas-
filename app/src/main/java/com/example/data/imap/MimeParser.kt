@@ -29,17 +29,18 @@ object MimeParser {
     private val BOUNDARY_REGEX = Regex("""boundary\s*=\s*"?([^";\s]+)"?""", RegexOption.IGNORE_CASE)
     private val CHARSET_REGEX = Regex("""charset\s*=\s*"?([^";\s]+)"?""", RegexOption.IGNORE_CASE)
 
-    private val OTP_KEYWORD_REGEX = Regex(
-        """(?i)(?:otp|code|passcode|pin|verification(?:\s+code)?|security\s+code|confirm(?:ation)?|token)[^\d\n]{0,28}\b(\d{4,8})\b"""
+    private val OTP_KEYWORD_HYPHEN_REGEX = Regex(
+        """(?i)(?:otp|code|passcode|pin|verification(?:\s+code)?|security\s+code|confirm(?:ation)?|token)[^\dA-Za-z\n]{0,24}\b([A-Z]?-?\d{3}[-\s]?\d{3}|\d{4,8})\b"""
     )
     private val OTP_TRAILING_REGEX = Regex(
         """(?i)\b(\d{4,8})\b[^\d\n]{0,24}(?:is your|verification|otp|code|passcode|pin)"""
     )
     private val STANDALONE_6_DIGIT_REGEX = Regex("""(?<!\d)(\d{6})(?!\d)""")
     private val VERIFY_URL_REGEX = Regex(
-        """https?://[^\s<>"')\]]+(?:verify|confirm|activate|token|auth|magic|code|otp)[^\s<>"')\]]*""",
+        """https?://[^\s<>"')\]]+(?:verify|confirm|activate|token|auth|magic|code|otp|login|signin)[^\s<>"')\]]*""",
         RegexOption.IGNORE_CASE
     )
+    private val ANY_HTTPS_URL_REGEX = Regex("""https?://[^\s<>"')\]]+""", RegexOption.IGNORE_CASE)
 
     private val DATE_FORMATS = listOf(
         "EEE, d MMM yyyy HH:mm:ss Z",
@@ -86,10 +87,13 @@ object MimeParser {
         val snippet = cleanBody
             .replace(Regex("""\s+"""), " ")
             .trim()
-            .take(140)
+            .take(150)
 
         val otp = extractOtp("$subject\n$cleanBody")
         val verifyUrl = VERIFY_URL_REGEX.find(cleanBody)?.value
+            ?: ANY_HTTPS_URL_REGEX.find(cleanBody)?.value?.takeIf {
+                it.length in 18..320 && !it.endsWith(".png", true) && !it.endsWith(".jpg", true)
+            }
 
         return ParsedEmail(
             messageId = messageId,
@@ -290,6 +294,7 @@ object MimeParser {
             .replace(Regex("""(?is)<style[^>]*>.*?</style>"""), "")
             .replace(Regex("""(?is)<script[^>]*>.*?</script>"""), "")
             .replace(Regex("""(?is)<head[^>]*>.*?</head>"""), "")
+            .replace(Regex("""(?is)<!--.*?-->"""), "")
             .replace(Regex("""(?i)<br\s*/?>"""), "\n")
             .replace(Regex("""(?i)</(p|div|tr|li|h[1-6]|table)>"""), "\n")
             .replace(Regex("""(?i)<li[^>]*>"""), "• ")
@@ -308,28 +313,49 @@ object MimeParser {
             .replace("&quot;", "\"")
             .replace("&#39;", "'")
             .replace("&apos;", "'")
-            .replace(Regex("""&#(\d+);""")) { m ->
-                m.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: ""
+            .replace("&ndash;", "-")
+            .replace("&mdash;", "—")
+            .replace("&rsquo;", "'")
+            .replace("&ldquo;", "\"")
+            .replace("&rdquo;", "\"")
+            .replace(Regex("""&#x([0-9a-fA-F]+);""")) { m ->
+                val cp = m.groupValues[1].toIntOrNull(16)
+                if (cp != null && cp in 32..0x10FFFF) String(Character.toChars(cp)) else ""
             }
+            .replace(Regex("""&#(\d+);""")) { m ->
+                val cp = m.groupValues[1].toIntOrNull()
+                if (cp != null && cp in 32..0x10FFFF) String(Character.toChars(cp)) else ""
+            }
+            .replace("\u200B", "")
+            .replace("\u200C", "")
+            .replace("\uFEFF", "")
 
         return text
             .lines()
             .map { it.replace(Regex("""[ \t]+"""), " ").trim() }
+            .filter { it.isNotEmpty() }
             .joinToString("\n")
-            .replace(Regex("""\n{3,}"""), "\n\n")
             .trim()
     }
 
     fun extractOtp(text: String): String? {
-        OTP_KEYWORD_REGEX.find(text)?.groupValues?.getOrNull(1)?.let { return it }
+        OTP_KEYWORD_HYPHEN_REGEX.find(text)?.groupValues?.getOrNull(1)?.let { raw ->
+            val cleaned = raw.replace(" ", "").trim()
+            if (cleaned.any { it.isDigit() }) {
+                val digitsOnly = cleaned.filter { it.isDigit() }
+                if (digitsOnly.length == 6 && cleaned.contains("-") && !cleaned.startsWith("G-")) {
+                    return digitsOnly
+                }
+                return cleaned
+            }
+        }
         OTP_TRAILING_REGEX.find(text)?.groupValues?.getOrNull(1)?.let { return it }
-        val sixDigit = STANDALONE_6_DIGIT_REGEX.findAll(text)
+        return STANDALONE_6_DIGIT_REGEX.findAll(text)
             .map { it.groupValues[1] }
             .firstOrNull { candidate ->
                 val n = candidate.toIntOrNull() ?: return@firstOrNull false
                 n !in 190000..210099
             }
-        return sixDigit
     }
 
     private fun parseSender(fromRaw: String): Pair<String, String> {

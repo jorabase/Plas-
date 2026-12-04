@@ -542,4 +542,117 @@ object AppIcons {
             }
         }
     }
+
+    val Edit: ImageVector by lazy {
+        materialIcon(name = "Edit") {
+            materialPath {
+                moveTo(3f, 17.25f)
+                verticalLineTo(21f)
+                horizontalLineTo(6.75f)
+                lineTo(17.81f, 9.94f)
+                lineTo(14.06f, 6.19f)
+                lineTo(3f, 17.25f)
+                close()
+                moveTo(20.71f, 7.04f)
+                curveTo(21.1f, 6.65f, 21.1f, 6.02f, 20.71f, 5.63f)
+                lineTo(18.37f, 3.29f)
+                curveTo(17.98f, 2.9f, 17.35f, 2.9f, 16.96f, 3.29f)
+                lineTo(15.13f, 5.12f)
+                lineTo(18.88f, 8.87f)
+                lineTo(20.71f, 7.04f)
+                close()
+            }
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        materialIcon(name = "Share") {
+            materialPath {
+                moveTo(18f, 16.08f)
+                curveTo(17.24f, 16.08f, 16.56f, 16.38f, 16.04f, 16.85f)
+                lineTo(8.91f, 12.7f)
+                curveTo(8.96f, 12.47f, 9f, 12.24f, 9f, 12f)
+                reflectiveCurveTo(8.96f, 11.53f, 8.91f, 11.3f)
+                lineTo(15.96f, 7.19f)
+                curveTo(16.5f, 7.69f, 17.21f, 8f, 18f, 8f)
+                curveTo(19.66f, 8f, 21f, 6.66f, 21f, 5f)
+                reflectiveCurveTo(19.66f, 2f, 18f, 2f)
+                reflectiveCurveTo(15f, 3.34f, 15f, 5f)
+                curveTo(15f, 5.24f, 15.04f, 5.47f, 15.09f, 5.7f)
+                lineTo(8.04f, 9.81f)
+                curveTo(7.5f, 9.31f, 6.79f, 9f, 6f, 9f)
+                curveTo(4.34f, 9f, 3f, 10.34f, 3f, 12f)
+                reflectiveCurveTo(4.34f, 15f, 6f, 15f)
+                curveTo(6.79f, 15f, 7.5f, 14.69f, 8.04f, 14.19f)
+                lineTo(15.16f, 18.35f)
+                curveTo(15.11f, 18.56f, 15.08f, 18.78f, 15.08f, 19f)
+                curveTo(15.08f, 20.61f, 16.39f, 21.92f, 18f, 21.92f)
+                reflectiveCurveTo(20.92f, 20.61f, 20.92f, 19f)
+                curveTo(20.92f, 17.39f, 19.61f, 16.08f, 18f, 16.08f)
+                close()
+            }
+        }
+    }
+
+    val Timer: ImageVector by lazy {
+        materialIcon(name = "Timer") {
+            materialPath {
+                moveTo(15f, 1f)
+                horizontalLineTo(9f)
+                verticalLineTo(3f)
+                horizontalLineTo(15f)
+                verticalLineTo(1f)
+                close()
+                moveTo(11f, 14f)
+                horizontalLineTo(13f)
+                verticalLineTo(8f)
+                horizontalLineTo(11f)
+                verticalLineTo(14f)
+                close()
+                moveTo(19.03f, 7.39f)
+                lineTo(20.45f, 5.97f)
+                curveTo(20.02f, 5.46f, 19.55f, 4.98f, 19.04f, 4.56f)
+                lineTo(17.62f, 5.98f)
+                curveTo(16.07f, 4.74f, 14.12f, 4f, 12f, 4f)
+                curveTo(7.03f, 4f, 3f, 8.03f, 3f, 13f)
+                reflectiveCurveTo(7.02f, 22f, 12f, 22f)
+                reflectiveCurveTo(21f, 17.97f, 21f, 13f)
+                curveTo(21f, 10.88f, 20.26f, 8.93f, 19.03f, 7.39f)
+                close()
+                moveTo(12f, 20f)
+                curveTo(8.13f, 20f, 5f, 16.87f, 5f, 13f)
+                reflectiveCurveTo(8.13f, 6f, 12f, 6f)
+                reflectiveCurveTo(19f, 9.13f, 19f, 13f)
+                reflectiveCurveTo(15.87f, 20f, 12f, 20f)
+                close()
+            }
+        }
+    }
+
+    val DoneAll: ImageVector by lazy {
+        materialIcon(name = "DoneAll") {
+            materialPath {
+                moveTo(18f, 7f)
+                lineTo(16.59f, 5.59f)
+                lineTo(10.25f, 11.93f)
+                lineTo(11.66f, 13.34f)
+                lineTo(18f, 7f)
+                close()
+                moveTo(22.24f, 5.59f)
+                lineTo(11.66f, 16.17f)
+                lineTo(7.48f, 12f)
+                lineTo(6.07f, 13.41f)
+                lineTo(11.66f, 19f)
+                lineTo(23.66f, 7f)
+                lineTo(22.24f, 5.59f)
+                close()
+                moveTo(0.41f, 13.41f)
+                lineTo(6f, 19f)
+                lineTo(7.41f, 17.59f)
+                lineTo(1.83f, 12f)
+                lineTo(0.41f, 13.41f)
+                close()
+            }
+        }
+    }
 }

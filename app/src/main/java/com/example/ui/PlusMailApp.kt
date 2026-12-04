@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -157,9 +159,10 @@ fun PlusMailApp(
                                 selected = selected,
                                 onClick = { navigateTopTab(tab.route) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
+                                    TabIconWithBadge(
+                                        tab = tab,
+                                        selected = selected,
+                                        unreadCount = if (tab.route == ROUTE_INBOX) inboxState.unreadBadgeCount else 0
                                     )
                                 },
                                 label = { Text(stringResource(tab.labelRes)) },
@@ -183,9 +186,10 @@ fun PlusMailApp(
                                 selected = selected,
                                 onClick = { navigateTopTab(tab.route) },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = stringResource(tab.labelRes)
+                                    TabIconWithBadge(
+                                        tab = tab,
+                                        selected = selected,
+                                        unreadCount = if (tab.route == ROUTE_INBOX) inboxState.unreadBadgeCount else 0
                                     )
                                 },
                                 label = { Text(stringResource(tab.labelRes)) },
@@ -213,17 +217,19 @@ fun PlusMailApp(
                                     copyToClipboard(generated, generated)
                                 }
                             },
-                            onBatchGenerateClick = {
-                                viewModel.generateBatchFive { batch ->
-                                    copyToClipboard(batch.joinToString("\n"), "5 aliases")
+                            onBatchGenerateClick = { count ->
+                                viewModel.generateBatch(count = count) { batch ->
+                                    copyToClipboard(batch.joinToString("\n"), "$count aliases")
                                 }
                             },
                             onCopyEmail = { email -> copyToClipboard(email, email) },
+                            onCopyOtp = { otp -> copyToClipboard(otp, "OTP $otp") },
                             onOpenAliasInbox = { aliasEmail ->
                                 viewModel.setAliasFilter(aliasEmail)
                                 navigateTopTab(ROUTE_INBOX)
                             },
                             onTogglePin = viewModel::toggleAliasPinned,
+                            onEditAliasNote = viewModel::updateAliasNote,
                             onDeleteAlias = viewModel::deleteAlias,
                             onOpenSetup = { navigateTopTab(ROUTE_SETTINGS) }
                         )
@@ -232,9 +238,12 @@ fun PlusMailApp(
                     composable(ROUTE_INBOX) {
                         InboxScreen(
                             state = inboxState,
-                            onSyncClick = viewModel::syncInbox,
-                            onTogglePlusOnly = viewModel::setOnlyShowPlusMails,
+                            onSyncClick = { viewModel.syncInbox(silent = false) },
+                            onToggleLiveWatch = viewModel::toggleLiveWatch,
+                            onFilterModeSelected = viewModel::setInboxFilterMode,
+                            onSearchChanged = viewModel::onInboxSearchChanged,
                             onClearAliasFilter = { viewModel.setAliasFilter(null) },
+                            onMarkAllRead = viewModel::markAllEmailsRead,
                             onEmailClick = { uid ->
                                 navController.navigate("email/$uid")
                             },
@@ -250,6 +259,8 @@ fun PlusMailApp(
                             onAppPasswordChanged = { viewModel.onSettingsFieldChanged(appPassword = it) },
                             onImapHostChanged = { viewModel.onSettingsFieldChanged(imapHost = it) },
                             onImapPortChanged = { viewModel.onSettingsFieldChanged(imapPort = it) },
+                            onIncludeSpamChanged = { viewModel.onSettingsFieldChanged(includeSpamFolder = it) },
+                            onAutoSyncSecondsChanged = { viewModel.onSettingsFieldChanged(autoSyncSeconds = it) },
                             onSaveClick = viewModel::saveAccountSettings,
                             onTestConnectionClick = viewModel::testImapConnection,
                             onClearCacheClick = viewModel::clearCachedEmails
@@ -266,12 +277,42 @@ fun PlusMailApp(
                             email = email,
                             onBack = { navController.popBackStack() },
                             onMarkRead = viewModel::markEmailRead,
+                            onDeleteEmail = viewModel::deleteEmail,
                             onCopyOtp = { otp -> copyToClipboard(otp, "OTP $otp") },
-                            onCopyAlias = { alias -> copyToClipboard(alias, alias) }
+                            onCopyAlias = { alias -> copyToClipboard(alias, alias) },
+                            onCopyBody = { body -> copyToClipboard(body, "message text") }
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TabIconWithBadge(
+    tab: TopLevelTab,
+    selected: Boolean,
+    unreadCount: Int
+) {
+    val icon = if (selected) tab.selectedIcon else tab.unselectedIcon
+    if (unreadCount > 0) {
+        BadgedBox(
+            badge = {
+                Badge {
+                    Text(if (unreadCount > 99) "99+" else unreadCount.toString())
+                }
+            }
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = stringResource(tab.labelRes)
+            )
+        }
+    } else {
+        Icon(
+            imageVector = icon,
+            contentDescription = stringResource(tab.labelRes)
+        )
     }
 }

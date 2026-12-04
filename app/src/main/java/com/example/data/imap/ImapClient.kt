@@ -18,6 +18,7 @@ data class ImapConnectionResult(
 data class FetchedImapMessage(
     val uid: Long,
     val isRead: Boolean,
+    val isFromSpam: Boolean,
     val parsed: ParsedEmail
 )
 
@@ -37,7 +38,9 @@ class ImapClient {
         appPassword: String
     ): ImapConnectionResult {
         return try {
-            withAuthenticatedInbox(host, port, email, appPassword) { _, _, exists ->
+            withAuthenticatedSession(host, port, email, appPassword) { reader, writer ->
+                val exists = examineMailbox(reader, writer, "INBOX")
+                    ?: throw IllegalStateException("Could not open INBOX")
                 ImapConnectionResult(
                     success = true,
                     message = "Connected to $host ($exists messages in INBOX)",
@@ -58,67 +61,132 @@ class ImapClient {
         email: String,
         appPassword: String,
         existingUids: Set<Long>,
-        limit: Int = 45
+        includeSpamFolder: Boolean = true,
+        inboxLimit: Int = 50,
+        spamLimit: Int = 20
     ): List<FetchedImapMessage> {
         return try {
-            withAuthenticatedInbox(host, port, email, appPassword) { reader, writer, exists ->
-                if (exists <= 0) return@withAuthenticatedInbox emptyList()
+            withAuthenticatedSession(host, port, email, appPassword) { reader, writer ->
+                val allFetched = ArrayList<FetchedImapMessage>()
 
-                val startSeq = maxOf(1, exists - limit + 1)
-                val metaTag = nextTag()
-                sendCommand(writer, "$metaTag FETCH $startSeq:$exists (UID FLAGS RFC822.SIZE)")
-                val metaResponses = readUntilTagged(reader, metaTag)
-
-                data class MessageMeta(val uid: Long, val isRead: Boolean, val sizeBytes: Int)
-
-                val metas = metaResponses.mapNotNull { resp ->
-                    if (!resp.line.startsWith("* ") || !resp.line.contains("FETCH")) return@mapNotNull null
-                    val uid = Regex("""UID\s+(\d+)""", RegexOption.IGNORE_CASE)
-                        .find(resp.line)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                        ?: return@mapNotNull null
-                    val isRead = resp.line.contains("\\Seen", ignoreCase = true)
-                    val size = Regex("""RFC822\.SIZE\s+(\d+)""", RegexOption.IGNORE_CASE)
-                        .find(resp.line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-                    MessageMeta(uid, isRead, size)
+                val inboxExists = examineMailbox(reader, writer, "INBOX")
+                    ?: throw IllegalStateException("Could not open INBOX")
+                if (inboxExists > 0) {
+                    allFetched += fetchFromCurrentMailbox(
+                        reader = reader,
+                        writer = writer,
+                        exists = inboxExists,
+                        existingUids = existingUids,
+                        limit = inboxLimit,
+                        isSpam = false
+                    )
                 }
 
-                val toDownload = metas.filter { it.uid !in existingUids }
-                val results = ArrayList<FetchedImapMessage>(toDownload.size)
-
-                for (meta in toDownload.sortedByDescending { it.uid }) {
-                    val fetchTag = nextTag()
-                    val fetchItem = if (meta.sizeBytes > 512_000) {
-                        "BODY.PEEK[]<0.65536>"
-                    } else {
-                        "BODY.PEEK[]"
-                    }
-                    sendCommand(writer, "$fetchTag UID FETCH ${meta.uid} ($fetchItem)")
-                    val bodyResponses = readUntilTagged(reader, fetchTag)
-                    val rawPayload = bodyResponses.firstNotNullOfOrNull { it.literals.firstOrNull() }
-                    if (rawPayload != null && rawPayload.isNotEmpty()) {
-                        val parsed = MimeParser.parseRawEmail(rawPayload)
-                        results.add(
-                            FetchedImapMessage(
-                                uid = meta.uid,
-                                isRead = meta.isRead,
-                                parsed = parsed
-                            )
+                if (includeSpamFolder) {
+                    val spamExists = examineMailbox(reader, writer, "[Gmail]/Spam")
+                    if (spamExists != null && spamExists > 0) {
+                        allFetched += fetchFromCurrentMailbox(
+                            reader = reader,
+                            writer = writer,
+                            exists = spamExists,
+                            existingUids = existingUids,
+                            limit = spamLimit,
+                            isSpam = true
                         )
                     }
                 }
-                results
+
+                allFetched
             }
         } catch (e: Exception) {
             throw IllegalStateException(friendlyImapError(e), e)
         }
     }
 
-    private fun <T> withAuthenticatedInbox(
+    private fun examineMailbox(
+        reader: ImapStreamReader,
+        writer: OutputStream,
+        mailbox: String
+    ): Int? {
+        val tag = nextTag()
+        sendCommand(writer, "$tag EXAMINE ${quoteImapString(mailbox)}")
+        val responses = readUntilTagged(reader, tag)
+        val result = responses.lastOrNull()?.line ?: ""
+        if (!result.startsWith("$tag OK", ignoreCase = true)) {
+            return null
+        }
+        return responses.firstNotNullOfOrNull { resp ->
+            Regex("""^\*\s+(\d+)\s+EXISTS""", RegexOption.IGNORE_CASE)
+                .find(resp.line)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        } ?: 0
+    }
+
+    private fun fetchFromCurrentMailbox(
+        reader: ImapStreamReader,
+        writer: OutputStream,
+        exists: Int,
+        existingUids: Set<Long>,
+        limit: Int,
+        isSpam: Boolean
+    ): List<FetchedImapMessage> {
+        val startSeq = maxOf(1, exists - limit + 1)
+        val metaTag = nextTag()
+        sendCommand(writer, "$metaTag FETCH $startSeq:$exists (UID FLAGS RFC822.SIZE)")
+        val metaResponses = readUntilTagged(reader, metaTag)
+
+        data class MessageMeta(
+            val rawUid: Long,
+            val storedUid: Long,
+            val isRead: Boolean,
+            val sizeBytes: Int
+        )
+
+        val metas = metaResponses.mapNotNull { resp ->
+            if (!resp.line.startsWith("* ") || !resp.line.contains("FETCH")) return@mapNotNull null
+            val rawUid = Regex("""UID\s+(\d+)""", RegexOption.IGNORE_CASE)
+                .find(resp.line)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                ?: return@mapNotNull null
+            val storedUid = if (isSpam) -rawUid else rawUid
+            val isRead = resp.line.contains("\\Seen", ignoreCase = true)
+            val size = Regex("""RFC822\.SIZE\s+(\d+)""", RegexOption.IGNORE_CASE)
+                .find(resp.line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            MessageMeta(rawUid, storedUid, isRead, size)
+        }
+
+        val toDownload = metas.filter { it.storedUid !in existingUids }
+        val results = ArrayList<FetchedImapMessage>(toDownload.size)
+
+        for (meta in toDownload.sortedByDescending { it.rawUid }) {
+            val fetchTag = nextTag()
+            val fetchItem = if (meta.sizeBytes > 512_000) {
+                "BODY.PEEK[]<0.65536>"
+            } else {
+                "BODY.PEEK[]"
+            }
+            sendCommand(writer, "$fetchTag UID FETCH ${meta.rawUid} ($fetchItem)")
+            val bodyResponses = readUntilTagged(reader, fetchTag)
+            val rawPayload = bodyResponses.firstNotNullOfOrNull { it.literals.firstOrNull() }
+            if (rawPayload != null && rawPayload.isNotEmpty()) {
+                val parsed = MimeParser.parseRawEmail(rawPayload)
+                results.add(
+                    FetchedImapMessage(
+                        uid = meta.storedUid,
+                        isRead = meta.isRead,
+                        isFromSpam = isSpam,
+                        parsed = parsed
+                    )
+                )
+            }
+        }
+        return results
+    }
+
+    private fun <T> withAuthenticatedSession(
         host: String,
         port: Int,
         email: String,
         appPassword: String,
-        block: (ImapStreamReader, OutputStream, Int) -> T
+        block: (ImapStreamReader, OutputStream) -> T
     ): T {
         val cleanHost = host.trim().ifBlank { "imap.gmail.com" }
         val cleanEmail = email.trim()
@@ -153,20 +221,7 @@ class ImapClient {
                 throw IllegalStateException(loginResult.ifBlank { "IMAP login failed" })
             }
 
-            val selectTag = nextTag()
-            sendCommand(writer, "$selectTag EXAMINE INBOX")
-            val selectResp = readUntilTagged(reader, selectTag)
-            val selectResult = selectResp.lastOrNull()?.line ?: ""
-            if (!selectResult.startsWith("$selectTag OK", ignoreCase = true)) {
-                throw IllegalStateException("Could not open INBOX: $selectResult")
-            }
-
-            val exists = selectResp.firstNotNullOfOrNull { resp ->
-                Regex("""^\*\s+(\d+)\s+EXISTS""", RegexOption.IGNORE_CASE)
-                    .find(resp.line)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            } ?: 0
-
-            val output = block(reader, writer, exists)
+            val output = block(reader, writer)
 
             runCatching {
                 val logoutTag = nextTag()
