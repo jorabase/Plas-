@@ -28,14 +28,29 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache CI signing keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.plusmail-ci-keystore
+          key: plusmail-ci-signing-key-v1
+
       - name: Prepare environment and consistent signing keystore
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
 
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
+          if [ ! -f debug.keystore ]; then
+            if [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            else
+              keytool -genkeypair -noprompt \
+                -keystore debug.keystore \
+                -alias androiddebugkey \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass android -keypass android \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
           fi
 
           if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
@@ -44,21 +59,23 @@ jobs:
             echo "STORE_PASSWORD=${{ secrets.STORE_PASSWORD }}" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
           else
-            RAND_PASS=$(openssl rand -hex 16)
-            keytool -importkeystore -noprompt \
-              -srckeystore debug.keystore \
-              -srcstoretype JKS \
-              -srcstorepass android \
-              -srcalias androiddebugkey \
-              -srckeypass android \
-              -destkeystore "$RUNNER_TEMP/release-key.jks" \
-              -deststoretype PKCS12 \
-              -deststorepass "$RAND_PASS" \
-              -destalias upload \
-              -destkeypass "$RAND_PASS"
+            KEY_DIR="$HOME/.plusmail-ci-keystore"
+            mkdir -p "$KEY_DIR"
+            if [ ! -f "$KEY_DIR/release-key.jks" ] || [ ! -f "$KEY_DIR/pass.txt" ]; then
+              RAND_PASS=$(openssl rand -hex 16)
+              keytool -genkeypair -noprompt \
+                -keystore "$KEY_DIR/release-key.jks" \
+                -alias upload \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass "$RAND_PASS" -keypass "$RAND_PASS" \
+                -dname "CN=PlusMail, OU=Personal, O=PlusMail, L=Local, ST=Local, C=US"
+              printf "%s" "$RAND_PASS" > "$KEY_DIR/pass.txt"
+            fi
+            cp "$KEY_DIR/release-key.jks" "$RUNNER_TEMP/release-key.jks"
+            PASS_VAL=$(cat "$KEY_DIR/pass.txt")
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release-key.jks" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$PASS_VAL" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$PASS_VAL" >> "$GITHUB_ENV"
           fi
 
       - name: Build compressed Release APK
