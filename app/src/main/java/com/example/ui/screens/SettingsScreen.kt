@@ -1,12 +1,16 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,11 +47,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.SettingsUiState
@@ -67,6 +73,7 @@ fun SettingsScreen(
     var passwordVisible by remember { mutableStateOf(false) }
     var showAdvanced by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(true) }
+    val context = LocalContext.current
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -246,23 +253,29 @@ fun SettingsScreen(
                     ) {
                         Button(
                             onClick = onSaveClick,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .testTag("save_account_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Icon(AppIcons.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_save_settings))
+                            Text(
+                                text = "Save",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
                         FilledTonalButton(
                             onClick = onTestConnectionClick,
                             enabled = !state.isTestingConnection,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .testTag("test_connection_button"),
                             shape = RoundedCornerShape(14.dp)
                         ) {
@@ -280,7 +293,9 @@ fun SettingsScreen(
                             }
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                if (state.isTestingConnection) "Testing" else stringResource(R.string.action_test_connection)
+                                text = if (state.isTestingConnection) "Testing" else "Test IMAP",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -327,7 +342,7 @@ fun SettingsScreen(
                     }
 
                     AnimatedVisibility(visible = showGuide) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = "Google blocks normal account passwords in IMAP apps. Use a 16-character App Password instead:",
                                 style = MaterialTheme.typography.bodySmall,
@@ -337,10 +352,35 @@ fun SettingsScreen(
                                 text = "1. Enable 2-Step Verification on your Google Account.\n" +
                                     "2. Open myaccount.google.com/apppasswords\n" +
                                     "3. Name it \"PlusMail\" and tap Create.\n" +
-                                    "4. Paste the 16-character code above and tap Test Connection.",
+                                    "4. Paste the 16-character code above and tap Test IMAP.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            FilledTonalButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://myaccount.google.com/apppasswords")
+                                            )
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("open_app_passwords_button"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Icon(
+                                    AppIcons.OpenInNew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Open Google App Passwords")
+                            }
                         }
                     }
                 }

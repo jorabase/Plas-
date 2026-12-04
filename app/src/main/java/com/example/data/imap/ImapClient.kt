@@ -60,52 +60,56 @@ class ImapClient {
         existingUids: Set<Long>,
         limit: Int = 45
     ): List<FetchedImapMessage> {
-        return withAuthenticatedInbox(host, port, email, appPassword) { reader, writer, exists ->
-            if (exists <= 0) return@withAuthenticatedInbox emptyList()
+        return try {
+            withAuthenticatedInbox(host, port, email, appPassword) { reader, writer, exists ->
+                if (exists <= 0) return@withAuthenticatedInbox emptyList()
 
-            val startSeq = maxOf(1, exists - limit + 1)
-            val metaTag = nextTag()
-            sendCommand(writer, "$metaTag FETCH $startSeq:$exists (UID FLAGS RFC822.SIZE)")
-            val metaResponses = readUntilTagged(reader, metaTag)
+                val startSeq = maxOf(1, exists - limit + 1)
+                val metaTag = nextTag()
+                sendCommand(writer, "$metaTag FETCH $startSeq:$exists (UID FLAGS RFC822.SIZE)")
+                val metaResponses = readUntilTagged(reader, metaTag)
 
-            data class MessageMeta(val uid: Long, val isRead: Boolean, val sizeBytes: Int)
+                data class MessageMeta(val uid: Long, val isRead: Boolean, val sizeBytes: Int)
 
-            val metas = metaResponses.mapNotNull { resp ->
-                if (!resp.line.startsWith("* ") || !resp.line.contains("FETCH")) return@mapNotNull null
-                val uid = Regex("""UID\s+(\d+)""", RegexOption.IGNORE_CASE)
-                    .find(resp.line)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                    ?: return@mapNotNull null
-                val isRead = resp.line.contains("\\Seen", ignoreCase = true)
-                val size = Regex("""RFC822\.SIZE\s+(\d+)""", RegexOption.IGNORE_CASE)
-                    .find(resp.line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
-                MessageMeta(uid, isRead, size)
-            }
-
-            val toDownload = metas.filter { it.uid !in existingUids }
-            val results = ArrayList<FetchedImapMessage>(toDownload.size)
-
-            for (meta in toDownload.sortedByDescending { it.uid }) {
-                val fetchTag = nextTag()
-                val fetchItem = if (meta.sizeBytes > 512_000) {
-                    "BODY.PEEK[]<0.65536>"
-                } else {
-                    "BODY.PEEK[]"
+                val metas = metaResponses.mapNotNull { resp ->
+                    if (!resp.line.startsWith("* ") || !resp.line.contains("FETCH")) return@mapNotNull null
+                    val uid = Regex("""UID\s+(\d+)""", RegexOption.IGNORE_CASE)
+                        .find(resp.line)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                        ?: return@mapNotNull null
+                    val isRead = resp.line.contains("\\Seen", ignoreCase = true)
+                    val size = Regex("""RFC822\.SIZE\s+(\d+)""", RegexOption.IGNORE_CASE)
+                        .find(resp.line)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    MessageMeta(uid, isRead, size)
                 }
-                sendCommand(writer, "$fetchTag UID FETCH ${meta.uid} ($fetchItem)")
-                val bodyResponses = readUntilTagged(reader, fetchTag)
-                val rawPayload = bodyResponses.firstNotNullOfOrNull { it.literals.firstOrNull() }
-                if (rawPayload != null && rawPayload.isNotEmpty()) {
-                    val parsed = MimeParser.parseRawEmail(rawPayload)
-                    results.add(
-                        FetchedImapMessage(
-                            uid = meta.uid,
-                            isRead = meta.isRead,
-                            parsed = parsed
+
+                val toDownload = metas.filter { it.uid !in existingUids }
+                val results = ArrayList<FetchedImapMessage>(toDownload.size)
+
+                for (meta in toDownload.sortedByDescending { it.uid }) {
+                    val fetchTag = nextTag()
+                    val fetchItem = if (meta.sizeBytes > 512_000) {
+                        "BODY.PEEK[]<0.65536>"
+                    } else {
+                        "BODY.PEEK[]"
+                    }
+                    sendCommand(writer, "$fetchTag UID FETCH ${meta.uid} ($fetchItem)")
+                    val bodyResponses = readUntilTagged(reader, fetchTag)
+                    val rawPayload = bodyResponses.firstNotNullOfOrNull { it.literals.firstOrNull() }
+                    if (rawPayload != null && rawPayload.isNotEmpty()) {
+                        val parsed = MimeParser.parseRawEmail(rawPayload)
+                        results.add(
+                            FetchedImapMessage(
+                                uid = meta.uid,
+                                isRead = meta.isRead,
+                                parsed = parsed
+                            )
                         )
-                    )
+                    }
                 }
+                results
             }
-            results
+        } catch (e: Exception) {
+            throw IllegalStateException(friendlyImapError(e), e)
         }
     }
 
