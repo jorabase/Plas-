@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">PlusMail</string>
+    <string name="tab_aliases">Aliases</string>
+    <string name="tab_inbox">Inbox</string>
+    <string name="tab_settings">Setup</string>
+    <string name="title_generator">PlusMail Studio</string>
+    <string name="title_inbox">Live Inbox</string>
+    <string name="title_settings">IMAP Setup</string>
+    <string name="title_message_detail">Message</string>
+    <string name="action_generate_alias">Generate Plus Mail</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_sync_inbox">Sync Inbox</string>
+    <string name="action_test_connection">Test Connection</string>
+    <string name="action_save_settings">Save Account</string>
+    <string name="action_batch_generate">Batch +5</string>
+    <string name="hint_custom_tag">Tag or note (e.g. daraz, otp)</string>
+    <string name="hint_search_aliases">Search aliases or notes…</string>
+    <string name="hint_gmail_address">you@gmail.com</string>
+    <string name="hint_app_password">16-char Google App Password</string>
+    <string name="empty_inbox_title">No synced messages yet</string>
+    <string name="empty_inbox_subtitle">Connect your Gmail and 16-character App Password in Setup, then tap Sync Inbox.</string>
+    <string name="empty_aliases_title">Create your first Plus Mail</string>
+    <string name="empty_aliases_subtitle">Add a base Gmail in Setup or type one below to generate unlimited +tag addresses.</string>
+    <string name="cd_empty_inbox">Empty inbox illustration</string>
+    <string name="cd_copy_email">Copy email address</string>
+    <string name="cd_copy_otp">Copy OTP code</string>
+    <string name="cd_delete_alias">Delete alias</string>
+    <string name="cd_open_alias_inbox">View inbox for this alias</string>
+    <string name="cd_navigate_back">Navigate back</string>
+    <string name="cd_toggle_password">Toggle password visibility</string>
+</resources>

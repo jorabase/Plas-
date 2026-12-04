@@ -1,0 +1,6 @@
+{
+  "name": "PlusMail",
+  "description": "Personal Gmail plus-address generator and live TLS IMAP inbox viewer with automatic OTP extraction.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
