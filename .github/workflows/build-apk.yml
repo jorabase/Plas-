@@ -18,13 +18,17 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_MANAGER=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -n "$SDK_MANAGER" ]; then
+            yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare environment and signing keystore
+      - name: Prepare environment and consistent signing keystore
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
@@ -41,24 +45,29 @@ jobs:
             echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
           else
             RAND_PASS=$(openssl rand -hex 16)
-            keytool -genkeypair -noprompt \
-              -keystore "$RUNNER_TEMP/release-key.jks" \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass "$RAND_PASS" \
-              -keypass "$RAND_PASS" \
-              -dname "CN=PlusMail, OU=Personal, O=PlusMail, L=Local, ST=Local, C=US"
+            keytool -importkeystore -noprompt \
+              -srckeystore debug.keystore \
+              -srcstoretype JKS \
+              -srcstorepass android \
+              -srcalias androiddebugkey \
+              -srckeypass android \
+              -destkeystore "$RUNNER_TEMP/release-key.jks" \
+              -deststoretype PKCS12 \
+              -deststorepass "$RAND_PASS" \
+              -destalias upload \
+              -destkeypass "$RAND_PASS"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release-key.jks" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$RAND_PASS" >> "$GITHUB_ENV"
           fi
 
-      - name: Build minified Release APK
+      - name: Build compressed Release APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease \
+            -PversionCode="${{ github.run_number }}" \
+            -PversionName="1.0.${{ github.run_number }}" \
+            --no-daemon
 
       - name: Prepare APK output and report size
         run: |
@@ -66,6 +75,7 @@ jobs:
           SIZE_MB=$(du -h PlusMail-release.apk | cut -f1)
           echo "### PlusMail Release APK Built" >> "$GITHUB_STEP_SUMMARY"
           echo "- File: \`PlusMail-release.apk\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Version: \`1.0.${{ github.run_number }}\` (code \`${{ github.run_number }}\`)" >> "$GITHUB_STEP_SUMMARY"
           echo "- Compressed Size: **$SIZE_MB**" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload APK Artifact
